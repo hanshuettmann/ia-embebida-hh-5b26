@@ -184,9 +184,11 @@ Como dijimos en la clase 1, quien prefiera trabajar con un problema propio (por 
 ## Pistas
 
 - Mirar dónde están los MACs y el pico de activaciones (`evaluar.py --rapido` dice en qué capa ocurre el pico). En CIFAR, las primeras capas a 32×32 suelen dominar las dos cosas.
+- **Arquitectura inicial.** Antes de comprimir, prueben agregar o quitar capas, variar la cantidad de canales y reemplazar convoluciones convencionales por convoluciones separables. Una convolución depthwise procesa cada canal por separado y una pointwise de `1 × 1` combina los canales. Esta combinación puede reducir mucho los pesos y los MACs.
 - El clasificador final (`Linear` de 100 salidas) es un costo fijo de pesos que no se puede evitar del todo.
-- Knowledge distillation desde el baseline ayuda, pero no es gratis: hay que ajustar la temperatura y el peso de la pérdida de KD. En nuestras pruebas, con los mismos hiperparámetros, sumó ~1,4 puntos a un modelo mediano y le restó ~3 a uno muy chico.
+- **Destilación de conocimiento (KD).** Pueden usar el baseline como profesor o entrenar desde cero uno más grande con las imágenes de entrenamiento del split de `datos.py`. Comparen en validación el mismo alumno entrenado con y sin KD. La temperatura y el peso de la pérdida de KD pueden ser difíciles de ajustar. En nuestras pruebas, con los mismos hiperparámetros, la destilación sumó ~1,4 puntos a un modelo mediano y le restó ~3 a uno muy chico.
 - La cuantización int8 no es inocua: en algunas de nuestras referencias costó menos de 1 punto y en otras 6. Si su modelo pierde mucho, prueben QAT o acotar las activaciones.
-- Pruning estructurado (canales enteros) reduce pesos, MACs y activaciones. Pruning no estructurado no reduce nada de lo que mide el evaluador: el `.espdl` guarda los ceros igual.
+- **Poda estructurada y ajuste fino (FT).** Prueben distintas combinaciones. Para reducir pesos, MACs y activaciones, eliminen filtros o canales completos y ajusten los pesos restantes. Con poda no estructurada, el `.espdl` conserva los pesos puestos en cero y `evaluar.py` calcula los MACs según las dimensiones de las capas.
+- **Poda en rondas.** Prueben podar un porcentaje bajo de canales o filtros, hacer ajuste fino y repetir. Cada ronda deja un modelo candidato. Guarden cada uno y registren su accuracy en validación, sus MACs y su pico de activaciones para comparar los puntos y construir la frontera de Pareto. A veces conviene partir de una red más ancha o profunda y podarla en varias rondas.
 - Conv → BatchNorm → ReLU permite plegar el BatchNorm en la convolución (lo hace esp-ppq solo).
 - Primero logren algún nivel y después optimicen. Una entrega válida temprana en el leaderboard vale más que una perfecta que no llega.
