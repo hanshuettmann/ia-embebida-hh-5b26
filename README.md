@@ -48,15 +48,19 @@ falta para resolverlo y evaluarlo.
 
 ## Presentación
 
-Para levantar un servidor local y abrir la presentación en el navegador:
+Desde la raíz del repositorio, en PowerShell o con Python 3 en el `PATH`:
 
-```bash
-./run_presentation.sh
+```powershell
+python run_presentation.py
 ```
 
-El script busca un puerto libre (a partir del 8000), inicia un servidor HTTP y
-abre `clases/main.html` en el navegador.
-Las slides **deben servirse vía HTTP** (no como `file://`) porque Reveal.js
-carga los archivos de sección de forma dinámica.
+En Git Bash o en Linux también podés usar:
 
-Presionar `Ctrl+C` para detener el servidor.
+```bash
+bash run_presentation.sh
+```
+
+El lanzador busca un puerto libre a partir del 8000 y abre la presentación en
+el navegador predeterminado. Si no se abre, copiá la dirección HTTP que muestra
+la terminal. Reveal.js necesita ese servidor local para cargar las secciones.
+Presioná `Ctrl+C` para detenerlo.
