@@ -39,6 +39,16 @@ def evaluar(modelo, x, y, bs=1000):
     return ok / len(x)
 
 
+def combinar_perdidas_kd(logits, logits_profesor, perdida_etiquetas, temperatura, alpha):
+    """Combina la pérdida de las etiquetas con la señal suavizada del profesor."""
+    kd = F.kl_div(
+        F.log_softmax(logits.float() / temperatura, dim=1),
+        F.softmax(logits_profesor.float() / temperatura, dim=1),
+        reduction="batchmean",
+    ) * temperatura ** 2
+    return (1 - alpha) * perdida_etiquetas + alpha * kd
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("modelo", choices=sorted(CONFIGS))
@@ -50,6 +60,9 @@ def main():
     ap.add_argument("--alpha", type=float, default=0.9)
     ap.add_argument("--T", type=float, default=4.0)
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--seed-datos", type=int, help="semilla del orden y los aumentos")
+    ap.add_argument("--guardar-checkpoints", action="store_true",
+                    help="guarda los pesos de cada época medida en validación")
     ap.add_argument("--nombre", default=None, help="nombre de salida (default: el del modelo)")
     ap.add_argument("--salidas", type=Path, default=SALIDAS, help="carpeta de salida")
     args = ap.parse_args()
@@ -83,7 +96,10 @@ def main():
                                                 div_factor=10, final_div_factor=1000)
     scaler = torch.amp.GradScaler(enabled=dev == "cuda")
 
-    hist, mejor, t0 = [], 0.0, time.time()
+    cfg = CONFIGS[args.modelo]
+    if args.seed_datos is not None:
+        torch.manual_seed(args.seed_datos)
+    hist, t0 = [], time.time()
     for ep in range(1, args.epocas + 1):
         modelo.train()
         for xb, yb in batches(xtr, ytr, args.bs, shuffle=True):
@@ -94,9 +110,7 @@ def main():
                 if teacher is not None:
                     with torch.no_grad():
                         t = teacher(xb)
-                    kd = F.kl_div(F.log_softmax(s.float() / args.T, 1), F.softmax(t.float() / args.T, 1),
-                                  reduction="batchmean") * args.T ** 2
-                    loss = args.alpha * kd + (1 - args.alpha) * loss
+                    loss = combinar_perdidas_kd(s, t, loss, args.T, args.alpha)
             opt.zero_grad(set_to_none=True)
             scaler.scale(loss).backward()
             scaler.step(opt)
@@ -104,12 +118,13 @@ def main():
             sched.step()
         if ep % 5 == 0 or ep == args.epocas:
             acc = evaluar(modelo, xva, yva)
-            mejor = max(mejor, acc)
             hist.append({"epoca": ep, "val": acc, "seg": round(time.time() - t0)})
+            if args.guardar_checkpoints:
+                torch.save({"cfg": cfg, "state_dict": modelo.state_dict()},
+                           args.salidas / f"{nombre}_ep{ep:03d}.pth")
             print(f"[{nombre}] ep {ep:3d}  val {acc:.4f}  ({time.time() - t0:.0f}s)", flush=True)
 
     modelo = modelo.float().to(memory_format=torch.contiguous_format)
-    cfg = CONFIGS[args.modelo]
     torch.save({"cfg": cfg, "state_dict": modelo.state_dict()}, args.salidas / f"{nombre}.pth")
     exportar_onnx(modelo, args.salidas / f"{nombre}.onnx")
     (args.salidas / f"{nombre}.log.json").write_text(json.dumps(
