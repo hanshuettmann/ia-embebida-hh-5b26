@@ -27,7 +27,7 @@ ANCHOS_BASE = (16, 32, 64)
 BLOQUES_BASE = tuple(range(9))
 BLOQUES_RESNET20 = (0, 4, 8)
 ANCHOS_PODA = ((14, 28, 56), (12, 24, 48), (10, 20, 40), (8, 20, 40))
-_, PESOS_MAX, ACTIV_MAX, MACS_MAX, ACC_MIN = next(n for n in NIVELES if n[0] == "Bronce")
+ACC_MIN = next(n[-1] for n in NIVELES if n[0] == "Bronce")
 ACC_OBJETIVO_VAL = 0.65
 
 
@@ -90,7 +90,7 @@ def verificar_transferencia(baseline, cfg, x_val):
 
 
 def ajustar(modelo, train, val, epocas, dispositivo, lr=0.01, *,
-            profesor=None, temperatura=4.0, alpha=0.5):
+            profesor=None, temperatura=4.0, alpha=0.5, al_final_epoca=None):
     """Ajusta los pesos y conserva la época con mejor top-1 float en validación."""
     xtr, ytr = train
     xva, yva = val
@@ -128,6 +128,9 @@ def ajustar(modelo, train, val, epocas, dispositivo, lr=0.01, *,
         if acc > mejor:
             mejor = acc
             mejores_pesos = {k: v.detach().cpu().clone() for k, v in modelo.state_dict().items()}
+
+        if al_final_epoca is not None:
+            al_final_epoca(epoca, modelo)
 
     modelo.cpu().load_state_dict(mejores_pesos)
     epoca_mejor = historia.index(mejor) + 1 if mejor > antes else 0
@@ -169,10 +172,11 @@ def validar_int8(carpeta, candidato, xva, yva):
           flush=True)
 
 
-def cumple_recursos(candidato):
-    return (candidato["pesos_bytes"] <= PESOS_MAX
-            and candidato["pico_activaciones_bytes"] <= ACTIV_MAX
-            and candidato["macs"] <= MACS_MAX)
+def cumple_recursos(candidato, *, nivel="Bronce"):
+    _, pesos_max, activ_max, macs_max, _ = next(regla for regla in NIVELES if regla[0] == nivel)
+    return (candidato["pesos_bytes"] <= pesos_max
+            and candidato["pico_activaciones_bytes"] <= activ_max
+            and candidato["macs"] <= macs_max)
 
 
 @torch.inference_mode()

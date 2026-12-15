@@ -1,4 +1,4 @@
-"""Entrena las arquitecturas de Bronce desde cero y mide sus checkpoints en validación."""
+"""Entrena las arquitecturas del TP desde cero y mide sus checkpoints en validación."""
 
 from __future__ import annotations
 
@@ -19,14 +19,23 @@ from modelos import construir
 
 
 MODELOS = ("bronce_control", "bronce_separable_56")
+MODELOS_ORO = ("oro_8x8", "oro_4x4")
+NIVELES_MODELO = {
+    "plata_separable_56": "Plata",
+    "plata_reduccion_temprana": "Plata",
+    **dict.fromkeys(MODELOS_ORO, "Oro"),
+}
 RAIZ = Path(__file__).resolve().parent
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--salidas", type=Path, required=True, help="carpeta nueva para la corrida")
-    parser.add_argument("--modelo", choices=(*MODELOS, "bronce_separable_56_ancha", "bronce_etapa_media_28"),
-                        help="entrena una sola arquitectura")
+    parser.add_argument(
+        "--modelo",
+        choices=(*MODELOS, "bronce_separable_56_ancha", "bronce_etapa_media_28", *NIVELES_MODELO),
+        help="entrena una sola arquitectura",
+    )
     parser.add_argument("--destilar", action="store_true", help="usa el baseline como profesor")
     parser.add_argument("--temperatura", type=float, default=2.0)
     parser.add_argument("--alpha", type=float, default=0.5)
@@ -52,6 +61,7 @@ def main():
     modelos = (args.modelo,) if args.modelo else MODELOS
     registro = {"epocas": args.epocas, "seed": args.seed, "hilos": args.hilos,
                 "modelos": modelos, "cutout": args.cutout, "candidatos": []}
+    opciones_cutout = ["--cutout", str(args.cutout)] if args.cutout else []
     opciones_kd = []
     if args.destilar:
         profesor = RAIZ / "baseline_resnet56.pth"
@@ -63,12 +73,13 @@ def main():
     temporal = ruta_registro.with_suffix(".tmp")
 
     for nombre in modelos:
+        nivel = NIVELES_MODELO.get(nombre, "Bronce")
         print(f"Entrenando {nombre} desde cero ({args.epocas} épocas)", flush=True)
         subprocess.run(
             [sys.executable, "-B", "-u", str(RAIZ / "entrenar.py"), nombre,
              "--epocas", str(args.epocas), "--seed", str(args.seed),
              "--seed-datos", str(args.seed), "--guardar-checkpoints", "--salidas", str(carpeta),
-             "--cutout", str(args.cutout), *opciones_kd],
+             *opciones_cutout, *opciones_kd],
             check=True, env=entorno,
         )
         log = json.loads((carpeta / f"{nombre}.log.json").read_text(encoding="utf-8"))
@@ -86,7 +97,7 @@ def main():
                  "val_float_completa": punto["val"], "val_float": val_float},
             )
             validar_int8(carpeta, candidato, xva, yva)
-            candidato["cumple_recursos"] = cumple_recursos(candidato)
+            candidato["cumple_recursos"] = cumple_recursos(candidato, nivel=nivel)
             registro["candidatos"].append(candidato)
             aptos = [c for c in registro["candidatos"] if c["cumple_recursos"]]
             mejor = max(aptos, key=lambda c: (c["val_int8"], -c["pesos_bytes"]), default=None)

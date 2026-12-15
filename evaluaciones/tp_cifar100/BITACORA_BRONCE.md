@@ -1,12 +1,20 @@
-# Bitácora de experimentos para Bronce
+# Bitácora de experimentos para Bronce, Plata y Oro
 
-El objetivo es encontrar un clasificador de CIFAR-100 que alcance al menos 63 % de accuracy top-1 int8 en la evaluación oficial, con un archivo `.espdl` de hasta 160 KB, un pico de activaciones de hasta 32 KB y un costo de hasta 30 millones de MACs. Las pruebas de selección usan el split fijo de `datos.py`, con 45.000 imágenes para entrenar y 5.000 para validar. La primera parte de validación, de 512 imágenes, calibra el cuantizador. Las otras 4.488 sirven para comparar la accuracy int8. La accuracy float de las rondas se mide sobre las 5.000.
+El objetivo es acreditar Bronce, Plata y Oro con clasificadores comprimidos de CIFAR-100 para ESP32-S3. Cada nivel tiene sus propios límites de precisión int8, tamaño del `.espdl`, pico de activaciones y MACs. Las pruebas usan el split fijo de `datos.py` (semilla 2026), con 45.000 imágenes para entrenar y 5.000 para validar. Se usan las 5.000 para elegir las épocas por precisión float. Para comparar candidatos cuantizados se reservan las primeras 512 de validación para calibrar y se mide int8 sobre las otras 4.488. En las comparaciones que usan ese subconjunto también se indica el resultado float sobre las mismas imágenes. El test se reserva para la evaluación oficial de los candidatos ya fijados. [Enunciado y límites por nivel](ENUNCIADO.md#requisitos-y-niveles)
 
 ## Estado al 10/12/2026
 
 El mejor resultado en validación int8 es **65,51 %**, del promedio de las épocas 55 y 60 de la separable sin profesora. Usa 136,20 KB de pesos, 13,04 M de MACs y 24 KB de activaciones. [ONNX](salidas/bronce_promedio_ep55_ep60_s0/separable_ce_promedio_55_60.onnx) · [Resultados de validación](salidas/bronce_promedio_ep55_ep60_s0/resultados.json)
 
 El promedio de las épocas 55 y 60 de la separable sin profesora alcanzó **Bronce** en la evaluación oficial en CPU con **63,45 % int8 en test**, **136,20 KB** de pesos, **13,04 M de MACs** y **24 KB** de activaciones. El score es **0,1236**. [Evaluación oficial en CPU](salidas/bronce_promedio_ep55_ep60_s0/oficial/resultados.json) · [SHA-256 del ONNX](salidas/bronce_promedio_ep55_ep60_s0/oficial/candidato.sha256)
+
+## Estado al 14/12/2026
+
+La separable ajustada con etiquetas alcanzó **Plata** con **62,27 % int8 en test**, **118,14 KB** de espdl, **7,57 M de MACs** y **24 KB** de pico, según el evaluador oficial en CPU. Los dos ONNX están disponibles en la carpeta de entrega. [Modelo Bronce](entregas/bronce.onnx) · [Modelo Plata](entregas/plata.onnx) · [Resultado oficial de Plata](salidas/plata_evaluacion_final/resultados.json)
+
+## Estado al 15/12/2026
+
+Los tres niveles quedaron acreditados por el evaluador oficial en CPU. Bronce obtuvo **63,45 % int8**, Plata **62,27 %** y Oro **52,57 %**. El modelo de Oro usa **59,20 KB** de espdl, **1,806 M de MACs** y **10 KB** de pico. [Modelo Oro](entregas/oro.onnx) · [Resultado oficial de Oro](salidas/oro_compacto_60_s0/evaluacion_oficial.json) · [Camino a Oro](#19-red-compacta-y-poda-para-oro)
 
 ## 1. Medición del baseline y elección de arquitectura
 
@@ -475,6 +483,244 @@ uv run python comparar_bronce.py --modelo bronce_separable_56 --cutout 8 --epoca
 La muestra de entrenamiento contiene las mismas 8.192 imágenes sin aumentos del diagnóstico anterior. Ambas métricas de validación se midieron sobre las mismas 4.488 imágenes. Con Cutout, las precisiones bajaron 1,86 puntos float en entrenamiento, 1,18 puntos float en validación y 1,27 puntos int8 en validación. La brecha entre entrenamiento y validación se redujo de 8,36 a 7,68 puntos porque cayó más la precisión en entrenamiento.
 
 La época 60 fue el mejor checkpoint con Cutout de los tres cuantizados (59,92 %, 62,68 % y 63,30 % int8 en las épocas 50, 55 y 60). Cumplió los tres límites de recursos con 136,20 KB, 13,04 M de MACs y 24 KB de pico. El promedio sin Cutout de las épocas 55 y 60 conserva la mejor marca en validación (65,51 % int8). [Resultados de Cutout](salidas/bronce_separable_cutout8_s0/resultados.json)
+
+## 18. Primera ronda hacia Plata
+
+### Perfiles iniciales para elegir por dónde reducir
+
+El modelo de Bronce tenía 13,04 M de MACs y 24 KB de pico. La etapa de 16 × 16 era la más costosa con 5,02 M de MACs. Para llegar a Plata había que bajar a 8 M y 128 KB de espdl, conservando un pico de hasta 24 KB. Se partió del promedio de las épocas 55 y 60. Los perfiles se calcularon en memoria con las funciones del evaluador oficial. Donde hay una medición de precisión, se usaron las 4.488 imágenes de validación fuera de la calibración y los pesos se midieron inmediatamente después del cambio, antes del ajuste fino.
+
+| Cambio respecto a Bronce | Canales | MACs | Pico | Float inmediato |
+|---|---|---:|---:|---:|
+| Poda de las salidas de los bloques | (8, 18, 56) | 12,05 M | 24 KB | 21,43 % |
+| Poda de las salidas de los bloques | (7, 16, 52) | 9,74 M | 21 KB | 2,87 % |
+| Poda de las salidas de los bloques | (6, 14, 48) | 7,68 M | 18 KB | 1,80 % |
+| Poda de canales internos | (8, 18, 56) | 12,54 M | 24 KB | 60,47 % |
+| Poda de canales internos | (7, 16, 56) | 11,60 M | 24 KB | 38,46 % |
+| Poda de canales internos | (6, 14, 52) | 10,49 M | 24 KB | 29,66 % |
+| Poda de canales internos | (5, 11, 48) | 9,12 M | 24 KB | 15,51 % |
+| Poda de canales internos | (4, 8, 48) | 7,94 M | 24 KB | 4,70 % |
+| Primera reducción espacial en el stem | (8, 20, 56) | 10,22 M | 17,5 KB | 34,85 % |
+| Primera reducción espacial en el stem | (8, 18, 56) | 9,23 M | 17,5 KB | — |
+| Primera reducción espacial en el stem | (8, 16, 56) | 8,34 M | 17,5 KB | — |
+| Primera reducción espacial en el stem | (8, 16, 52) | 7,82 M | 16,25 KB | — |
+| Primera reducción espacial en el stem | (8, 16, 48) | 7,33 M | 15 KB | — |
+| Más bloques separables con stem a 32 × 32 | (8, 20, 56) | 7,57 M | 24 KB | — |
+
+En la poda de salidas se recortaron de forma coordinada los filtros, las entradas de las convoluciones siguientes y los atajos. En la poda interna se retuvieron los canales con mayor norma L1 en la entrada de la segunda convolución y se aplicaron los mismos índices a la primera convolución y su BatchNorm. Cada diagnóstico de poda partió de los mismos pesos de Bronce. En la prueba de reducción temprana con los anchos originales se copiaron todos los pesos y se trasladó el stride 2 de la transición de etapa al stem.
+
+Se eligió ajustar primero el recorte interno de 20 a 18 canales en la etapa de 16 × 16. Conservó 60,47 % float inmediatamente después de la poda, frente al 21,43 % del recorte aplicado a las salidas con la misma reducción de ancho. Los perfiles con menos de 8 M de MACs quedaron como alternativas para entrenar o ajustar.
+
+### Primer ajuste fino desde Bronce
+
+
+Se parte del promedio de las épocas 55 y 60 que alcanzó Bronce. En los tres bloques convencionales de la etapa de 16 × 16 se reducen de 20 a 18 los canales entre las dos convoluciones. Se conservan los canales de mayor norma L1 en la entrada de la segunda convolución. El mismo recorte se aplica a las salidas de la primera convolución y de su BatchNorm. Las salidas de los bloques, los atajos y las resoluciones se conservan.
+
+Se ajustó durante ocho épocas en CPU, con semilla 0, ocho hilos, SGD, tasa inicial de 0,003 y decaimiento cosenoidal. Se eligió la época 6 por su 65,28 % float sobre las 5.000 imágenes de validación. La tabla usa las mismas 4.488 imágenes para comparar float e int8, después de reservar 512 para calibrar en CPU.
+
+| Candidato | Float recién podado | Float en validación | Int8 en validación | Tamaño espdl | MACs | Pico |
+|---|---:|---:|---:|---:|---:|---:|
+| Bronce, promedio de épocas 55 y 60 | — | 65,62 % | 65,51 % | 136,20 KB | 13,04 M | 24 KB |
+| Poda interna a 18 canales, época 6 | 60,47 % | 65,60 % | 64,08 % | 135,00 KB | 12,54 M | 24 KB |
+
+La poda ahorró 497.664 MACs y 1.232 bytes. El ajuste recuperó 5,13 puntos float en las 4.488 imágenes. La brecha entre float e int8 subió de 0,11 a 1,52 puntos. El candidato sigue por encima de los límites de Plata de 8 M de MACs y 128 KB. Antes de encadenar recortes, se perfila una red con más bloques separables que conserva el stem a 32 × 32.
+
+```powershell
+uv run python poda_plata.py --salidas salidas/repeticion_plata_poda_interna --epocas-ft 8 --lr-ft 0.003 --seed 0 --hilos 8
+```
+
+[Resultados de la primera ronda](salidas/plata_poda_interna_s0/resultados.json)
+
+### Preselección de la variante separable
+
+La variante `plata_separable_56` mantiene una convolución inicial a 32 × 32 y sustituye los dos últimos bloques convencionales de las etapas de 32 × 32 y 16 × 16 por bloques residuales con convoluciones separables y expansión 1. Así reduce el costo de las convoluciones sin adelantar la primera reducción espacial.
+
+Con pesos inicializados con semilla 0, el evaluador rápido midió **7,57 M de MACs** y **24 KB de activaciones**. La cuantización en CPU con 512 imágenes de calibración produjo un archivo de **117,53 KB**. El tamaño y la precisión int8 se vuelven a medir con pesos entrenados. [Perfil de la arquitectura inicial](salidas/plata_perfil_separable_s0/resultados.json)
+
+```powershell
+uv run python comparar_bronce.py --modelo plata_separable_56 --epocas 60 --seed 0 --hilos 8 --salidas salidas/plata_separable_60_s0
+```
+
+### Entrenamiento desde cero de la variante separable
+
+Se entrenó durante 60 épocas sin destilación, con SGD, OneCycleLR, semilla 0 y ocho hilos. Se cuantizaron las tres mejores épocas por precisión float en las 5.000 imágenes de validación. También se promediaron los pesos de las épocas 55 y 60 y se recalibró BatchNorm con la receta de la sección 16, que usa 8.192 imágenes aumentadas del entrenamiento y semilla 0. Para repetir el promedio, se usa el mismo bloque de reproducción con la carpeta `salidas/plata_separable_60_s0` y el prefijo de checkpoint `plata_separable_56`.
+
+Se fijaron 60 épocas para comparar arquitecturas con la misma receta. En Bronce, el ciclo de 120 épocas desde cero había dado 64,84 % int8 en validación frente a 65,02 % en el de 60 épocas. Para la separable de Plata se midió además una continuación corta desde la época 60, detallada más abajo.
+
+Las mediciones float e int8 de la tabla usan las mismas 4.488 imágenes de validación.
+
+| Candidato | Float en validación | Int8 en validación | Tamaño espdl | MACs | Pico |
+|---|---:|---:|---:|---:|---:|
+| Época 50 | 58,93 % | 57,64 % | 118,14 KB | 7,57 M | 24 KB |
+| Época 55 | 61,83 % | 61,23 % | 118,14 KB | 7,57 M | 24 KB |
+| Época 60 | 62,79 % | 61,94 % | 118,14 KB | 7,57 M | 24 KB |
+| Promedio de épocas 55 y 60 | 62,86 % | 60,58 % | 118,14 KB | 7,57 M | 24 KB |
+
+La época 60 obtuvo la mayor precisión int8 de los cuatro candidatos. Su brecha entre float e int8 fue de 0,85 puntos y todavía queda a 2,56 puntos del objetivo de trabajo de 64,5 % int8 en validación. El promedio obtuvo 0,07 puntos más en float y 1,36 puntos menos en int8 que la época 60. Los cuatro candidatos cumplen los límites de recursos de Plata. La comparación se cerró en validación.
+
+[Resultados de 60 épocas](salidas/plata_separable_60_s0/resultados.json) · [Resultados del promedio](salidas/plata_promedio_ep55_ep60_s0/resultados.json)
+
+### Doce épocas adicionales desde el checkpoint de la época 60
+
+Antes del ajuste se evaluaron los checkpoints de las épocas 50, 55 y 60 en la misma muestra de 8.192 imágenes de entrenamiento sin aumentos y en las 4.488 imágenes de validación fuera de la calibración. La precisión float en entrenamiento fue 66,63 %, 71,22 % y 73,27 %. En validación fue 58,93 %, 61,83 % y 62,79 %. La brecha creció de 7,69 a 10,48 puntos.
+
+Se retomaron los pesos de la época 60 con SGD, tasa inicial 0,003, decaimiento cosenoidal durante 12 épocas, lote de 128 y semilla 0. Se cuantizó el inicio y los checkpoints de las épocas adicionales 4, 8 y 12. Las siguientes mediciones float e int8 usan las mismas 4.488 imágenes.
+
+| Épocas adicionales | Float en validación | Int8 en validación | Tamaño espdl |
+|---:|---:|---:|---:|
+| 0 | 62,79 % | 61,94 % | 118,14 KB |
+| 4 | 62,59 % | 62,57 % | 118,14 KB |
+| 8 | 62,59 % | 62,05 % | 118,81 KB |
+| 12 | 62,77 % | 62,12 % | 118,81 KB |
+
+La época adicional 4 ganó 0,62 puntos int8 respecto del inicio. Todos los puntos mantuvieron 7,57 M de MACs y 24 KB de pico. El mejor quedó a 1,93 puntos del objetivo de trabajo de 64,5 % int8 en validación. Esta corrida sirve como control para medir el efecto de la destilación.
+
+```powershell
+uv run python continuar_plata.py --salidas salidas/repeticion_plata_continuacion_ce --seed 0 --hilos 8
+uv run python continuar_plata.py --salidas salidas/repeticion_plata_continuacion_kd --destilar --seed 0 --hilos 8
+```
+
+[Resultados del ajuste con etiquetas](salidas/plata_continuacion_ce_s0/resultados.json)
+
+### Comparación del ajuste con y sin destilación
+
+Se repitió la continuación desde el mismo checkpoint de la época 60. Se mantuvieron el presupuesto de 12 épocas, semilla, orden de lotes, aumentos, tasa de aprendizaje y decaimiento. En la segunda corrida, la ResNet-56 de cátedra aportó probabilidades como profesora con temperatura 2 y peso 0,5 en la pérdida. Las dos corridas cuantizaron el punto de partida y las mismas tres épocas.
+
+| Épocas adicionales | Int8 con etiquetas | Int8 con destilación | Tamaño espdl con destilación |
+|---:|---:|---:|---:|
+| 0 | 61,94 % | 61,94 % | 118,14 KB |
+| 4 | 62,57 % | 61,88 % | 119,48 KB |
+| 8 | 62,05 % | 62,28 % | 119,47 KB |
+| 12 | 62,12 % | 62,54 % | 118,14 KB |
+
+El mejor checkpoint destilado llegó a **62,54 % int8**, una imagen correcta menos que el mejor ajuste con etiquetas sobre las mismas 4.488 imágenes. Ambos cumplen los límites de recursos de Plata. El control de la época adicional 4 conserva el mejor resultado en validación. La comparación se cerró en validación.
+
+[Resultados de la destilación](salidas/plata_continuacion_kd_s0/resultados.json)
+
+### Perfil de un bloque con más canales internos
+
+Se perfiló en memoria una variante que agrega una expansión de 20 a 36 canales internos al primer bloque separable residual de la etapa de 16 × 16. Se partió del mejor checkpoint con etiquetas. La expansión copia los 20 canales y duplica 16. La convolución por canal copia los filtros correspondientes y la proyección empieza con peso cero en las 16 entradas nuevas. Se conserva la salida de 20 canales hacia el atajo.
+
+El candidato reprodujo exactamente los logits del checkpoint original en 128 imágenes de validación. El análisis del ONNX confirmó **7,87 M de MACs** y **24 KB de pico**. El tamaño espdl y la precisión int8 se midieron en el experimento siguiente.
+
+### Ajuste del bloque ampliado a 36 canales
+
+Se partió del mejor punto de la continuación con etiquetas, `extra_04.pth`, y se amplió el bloque con la inicialización del perfil anterior. El modelo ampliado conservó los logits float de las 128 imágenes de comprobación y el **62,57 % int8** en validación. Luego se ajustó durante 12 épocas con etiquetas, SGD, tasa inicial 0,003, decaimiento cosenoidal y semilla 0.
+
+| Épocas desde la ampliación | Float en validación | Int8 en validación | Tamaño espdl |
+|---:|---:|---:|---:|
+| 0 | 62,59 % | 62,57 % | 120,59 KB |
+| 4 | 62,25 % | 61,23 % | 120,59 KB |
+| 8 | 62,70 % | 61,61 % | 121,25 KB |
+| 12 | 62,70 % | 61,61 % | 120,59 KB |
+
+Los cuatro puntos cumplieron los límites de recursos de Plata con **7,87 M de MACs** y **24 KB** de pico. A las 12 épocas, la norma L2 de los pesos de proyección desde los canales agregados pasó de 0 a 0,164. La precisión float subió 0,11 puntos y la int8 cayó 0,96 puntos respecto del inicio ampliado. Este ajuste se cerró en validación. Se conserva el modelo de **118,14 KB y 7,57 M de MACs** con **62,57 % int8**.
+
+```powershell
+uv run python continuar_plata.py --origen salidas/plata_continuacion_ce_s0/extra_04.pth --ampliar --salidas salidas/repeticion_plata_ampliacion36 --seed 0 --hilos 8
+```
+
+[Resultados del ajuste con 36 canales internos](salidas/plata_ampliacion36_s0/resultados.json)
+
+### Comparación final con reducción espacial temprana
+
+Se probó una variante con canales (8, 16, 52) que baja a 16 × 16 en la primera convolución. Así puede conservar más bloques convencionales dentro del presupuesto de MACs. El perfil inicial dio **117,44 KB** de espdl, **7,82 M de MACs** y **16,25 KB** de pico. Se entrenó desde cero con la misma receta de 60 épocas, SGD, OneCycleLR, semilla 0 y ocho hilos que la separable. La tabla usa las 4.488 imágenes fuera de la calibración.
+
+| Candidato | Float en validación | Int8 en validación | Tamaño espdl | MACs | Pico |
+|---|---:|---:|---:|---:|---:|
+| Reducción temprana, época 50 | 56,80 % | 56,51 % | 118,03 KB | 7,82 M | 16,25 KB |
+| Reducción temprana, época 55 | 60,29 % | 59,58 % | 118,03 KB | 7,82 M | 16,25 KB |
+| Reducción temprana, época 60 | 61,25 % | 60,18 % | 118,03 KB | 7,82 M | 16,25 KB |
+| Separable, cuarta época de ajuste con etiquetas | 62,59 % | 62,57 % | 118,14 KB | 7,57 M | 24 KB |
+
+Se eligió la separable ajustada con etiquetas por su mayor precisión int8 en validación. La variante con reducción temprana queda como punto de menor pico.
+
+```powershell
+uv run python comparar_bronce.py --modelo plata_reduccion_temprana --epocas 60 --seed 0 --hilos 8 --salidas salidas/repeticion_plata_reduccion_temprana
+```
+
+[Perfil inicial](salidas/plata_perfil_reduccion_temprana_s0/resultados.json) · [Resultados de entrenamiento y validación](salidas/plata_reduccion_temprana_60_s0/resultados.json)
+
+### Evaluación oficial de Plata
+
+Antes de usar el test se fijó una copia del ONNX `extra_04.onnx` de la continuación con etiquetas y se registró su SHA-256. El evaluador oficial en CPU, sobre las 10.000 imágenes de test, midió **62,86 % float** y **62,27 % int8**. Con **118,14 KB** de espdl, **7,57 M de MACs** y **24 KB** de pico, el candidato alcanzó **Plata**. Se guardó una copia idéntica del ONNX evaluado en `entregas/plata.onnx`.
+
+```powershell
+uv run python evaluar.py entregas/plata.onnx --device cpu
+```
+
+[ONNX de entrega](entregas/plata.onnx) · [Selección previa al test](salidas/plata_evaluacion_final/seleccion.json) · [SHA-256](salidas/plata_evaluacion_final/candidato.sha256) · [Resultado oficial en CPU](salidas/plata_evaluacion_final/resultados.json)
+
+## 19. Red compacta y poda para Oro
+
+Los tres bloques convencionales de Plata sumaban 5,03 M de MACs. Para reducir el costo se adelantó la primera reducción espacial al stem y se dejó un solo bloque convencional en la transición a 8 × 8. Las dos redes comparten los mismos canales y bloques. La última transición conserva mapas de 8 × 8 en una variante y los reduce a 4 × 4 en la otra.
+
+### Arquitectura y preselección
+
+| Etapa | Resolución de salida | Canales de salida | Operación |
+|---|---|---:|---|
+| Stem | 16 × 16 | 16 | Convolución 3 × 3 con stride 2 |
+| Etapa inicial | 16 × 16 | 24 | Un bloque separable |
+| Reducción a 8 × 8 | 8 × 8 | 32 | Un bloque residual convencional con stride 2 y 16 canales internos |
+| Mezcla a 8 × 8 | 8 × 8 | 32 | Dos bloques residuales invertidos con 64 canales internos |
+| Transición final | 8 × 8 o 4 × 4 | 48 | Un bloque separable con stride 1 en `oro_8x8` y stride 2 en `oro_4x4` |
+| Etapa final | 8 × 8 o 4 × 4 | 48 | Dos bloques residuales separables con expansión 1 |
+
+Las dos redes reciben un tensor RGB float normalizado de forma fija `[1, 3, 32, 32]`. Terminan con un promedio global y una capa lineal de 100 logits. En el perfil inicial se usaron pesos sin entrenar y se serializó el grafo cuantizado en memoria. Ambas variantes dieron 59,73 KB de espdl y 10 KB de pico. Mantener 8 × 8 elevó el cómputo de 1,531 a 1,881 M de MACs. El perfil exploratorio también incluyó una variante mixta más ancha (1,648 M y 10 KB) y una enteramente separable (1,713 M y 18 KB). La segunda excedía el pico de Oro. Se entrenó la pareja que permitía comparar el efecto de la resolución final con los mismos canales y bloques. [Configuraciones](modelos.py) · [Límites oficiales](reglas.json)
+
+### Entrenamiento y resultados en validación
+
+Ambas variantes se entrenaron 60 épocas desde cero con etiquetas, lote de 128, semilla 0 y ocho hilos en CPU. Se usó SGD con Nesterov, momento 0,9 y decaimiento de pesos 0,0005. OneCycleLR usó una tasa máxima de 0,1. Los aumentos de entrenamiento fueron recorte aleatorio con relleno de cuatro píxeles y volteo horizontal. Se guardaron checkpoints cada cinco épocas y se cuantizaron los tres mejores de cada variante por precisión float sobre las 5.000 imágenes de validación. [Historial de `oro_8x8`](salidas/oro_compacto_60_s0/oro_8x8/oro_8x8.log.json) · [Historial de `oro_4x4`](salidas/oro_compacto_60_s0/oro_4x4/oro_4x4.log.json)
+
+| Candidato | Época | Float en validación | Int8 en validación | Tamaño espdl | MACs | Pico |
+|---|---:|---:|---:|---:|---:|---:|
+| Oro 8 × 8 | 60 | 54,28 % | 52,63 % | 60,39 KB | 1,881 M | 10,0 KB |
+| Oro 8 × 8 | 55 | 53,10 % | 50,80 % | 60,39 KB | 1,881 M | 10,0 KB |
+| Oro 8 × 8 | 50 | 49,18 % | 49,06 % | 61,06 KB | 1,881 M | 10,0 KB |
+| Oro 4 × 4 | 60 | 52,36 % | 49,31 % | 60,39 KB | 1,531 M | 10,0 KB |
+| Oro 4 × 4 | 55 | 51,78 % | 51,49 % | 60,39 KB | 1,531 M | 10,0 KB |
+| Oro 4 × 4 | 50 | 49,22 % | 46,68 % | 59,72 KB | 1,531 M | 10,0 KB |
+| Poda a 56 canales internos | — | 49,31 % | 47,95 % | 59,20 KB | 1,806 M | 10,0 KB |
+| Poda a 56 con ajuste fino | 6 | 54,19 % | 53,36 % | 59,20 KB | 1,806 M | 10,0 KB |
+| Continuación con etiquetas | 10 | 54,50 % | 53,57 % | 59,20 KB | 1,806 M | 10,0 KB |
+| Continuación con destilación | 12 | 54,28 % | 52,87 % | 59,88 KB | 1,806 M | 10,0 KB |
+
+La tabla mide float e int8 en las 4.488 imágenes de validación que quedaron después de reservar 512 para calibración. En las corridas desde cero se indica la época de entrenamiento y, en los ajustes, la época adicional seleccionada por precisión float.
+
+### Poda y continuaciones
+
+La variante de 8 × 8 ganó la comparación con 52,63 % int8 en la época 60. El mejor resultado de la variante de 4 × 4 fue 51,49 % en la época 55. Desde su época 60 se podaron dos bloques de 64 a 56 canales internos. La norma L1 de las entradas de la proyección definió qué canales conservar. Se aplicó el mismo recorte a la expansión, a la convolución por canal y a sus BatchNorm, sin cambiar las salidas hacia los atajos. El ajuste fino de ocho épocas con SGD y tasa inicial 0,003 aumentó la precisión int8 del modelo podado de 47,95 % a 53,36 %. El candidato ajustado ahorró 74.752 MACs y 1.216 bytes respecto del punto de partida, y quedó dentro del presupuesto de Oro en la primera ronda. Se había previsto bajar a 48 canales internos si la ronda a 56 seguía fuera del presupuesto. La ronda a 56 cumplió los tres límites de recursos y cerró la poda.
+
+La meta de trabajo era 54,5 % int8 en validación, 2,5 puntos sobre el mínimo oficial. Como la poda ajustada obtuvo 53,36 %, se compararon etiquetas y destilación desde el mismo checkpoint, `poda_56_ajuste.pth` (época 6 del ajuste). Ambas duraron 12 épocas con la misma semilla, aumentos y decaimiento cosenoidal desde 0,003. La segunda usó la ResNet-56 de cátedra con temperatura 2 y peso 0,25 en la pérdida. La destilación perdió 0,69 puntos de precisión int8 respecto del control con etiquetas.
+
+### Selección y evaluación oficial
+
+Se eligió la mayor precisión int8 entre los candidatos que cumplían los tres límites de recursos, con desempate por menor tamaño. En la frontera de Pareto de esta tanda (menor score y mayor precisión int8 en validación) quedaron `oro_4x4` en las épocas 50 y 55 con 46,68 % y 51,49 % respectivamente, y la continuación con etiquetas con 53,57 %. Sus scores fueron 0,03755, 0,03790 y 0,03837, calculados con la fórmula del evaluador a partir de los bytes y los MACs.
+
+El finalista fue `continuacion_etiquetas.onnx`, de la época 10 de la continuación. Su 53,57 % en validación quedó por debajo de la meta de trabajo de 54,5 % y por encima del umbral oficial de 52 %. Se fijó la copia `candidato_oro.onnx` y se registró su SHA-256 antes de ejecutar el test. `evaluar.py --rapido` confirmó la interfaz, las operaciones compatibles y las métricas estructurales. La evaluación completa usó la configuración oficial de esp-ppq para ESP32-S3 en CPU, 512 imágenes de validación para calibrar y las 10.000 imágenes de test para medir precisión.
+
+| Requisito de Oro | Límite | Resultado oficial |
+|---|---:|---:|
+| Precisión top-1 int8 | ≥ 52 % | **52,57 %** |
+| Tamaño del espdl | ≤ 64 KB | **59,20 KB** (60.624 bytes) |
+| MACs | ≤ 2.000.000 | **1.806.016** |
+| Pico de activaciones | ≤ 16 KB | **10 KB** (10.240 bytes) |
+
+**Alcanzó Oro** con 0,57 puntos porcentuales de margen sobre el mínimo de precisión. La precisión float oficial fue 54,14 %, una diferencia de 1,57 puntos frente a int8. El evaluador contó 30.860 parámetros en el ONNX simplificado. El pico se dio en la convolución de mezcla 1 × 1 del primer bloque separable (`/features/features.1/f/f.1/f.1.0/Conv`). El ONNX de entrega tiene el mismo SHA-256 que el finalista fijado.
+
+`05ac35062b936f33f08a189c817aeea027dc09f5d1206ff3f44c9b836d1b26a4`
+
+[ONNX de entrega](entregas/oro.onnx) · [Selección y SHA-256](salidas/oro_compacto_60_s0/seleccion.json) · [Evaluación oficial](salidas/oro_compacto_60_s0/evaluacion_oficial.json)
+
+### Reproducción
+
+La corrida completa se reproduce desde `evaluaciones/tp_cifar100` con el entorno del TP instalado. El script entrena, poda, compara en validación y fija el ONNX antes de la evaluación oficial. Para reproducir la comparación hasta la selección se puede omitir `--evaluar-test`.
+
+~~~powershell
+.\.venv\Scripts\python.exe -B experimento_oro.py --salidas salidas/repeticion_oro_compacto --evaluar-test
+~~~
+
+[Registro completo de validación](salidas/oro_compacto_60_s0/resultados.json) · [Salida de la corrida](salidas/oro_compacto_60_s0.log) · [Artefacto espdl](salidas/oro_compacto_60_s0/candidato_oro.espdl) · [Código de la corrida](experimento_oro.py)
 
 ## Cómo repetir las corridas
 

@@ -14,6 +14,7 @@ Tipos de bloque:
   - "basic": bloque residual de ResNet (conv3x3-BN-ReLU-conv3x3-BN + atajo).
              El atajo es una conv 1x1 + BN cuando cambia la forma (opción B:
              ESP-DL no tiene el zero-padding por canales de la opción A).
+             El sexto valor opcional fija los canales entre las dos convoluciones.
   - "ir":    inverted residual de MobileNetV2 (1x1 expand → dw3x3 → 1x1 project).
              La tupla de etapa admite un sexto valor opcional para fijar los canales internos.
   - "dws":   depthwise separable (dw3x3 → 1x1), sin atajo.
@@ -46,11 +47,12 @@ def conv_bn(cin, cout, k=3, s=1, g=1, act=True):
 class Basic(nn.Module):
     """Bloque residual con dos convoluciones 3x3 y un atajo que adapta la forma."""
 
-    def __init__(self, cin, cout, s, exp=1):
+    def __init__(self, cin, cout, s, exp=1, canales_internos=None):
         super().__init__()
         # El camino principal usa dos convoluciones 3x3 con una ReLU entre ellas.
-        self.c1 = conv_bn(cin, cout, 3, s)
-        self.c2 = conv_bn(cout, cout, 3, 1, act=False)
+        mid = cout if canales_internos is None else canales_internos
+        self.c1 = conv_bn(cin, mid, 3, s)
+        self.c2 = conv_bn(mid, cout, 3, 1, act=False)
         # Si cambia la forma, una convolución 1x1 adapta el atajo antes de la suma.
         self.atajo = None if (s == 1 and cin == cout) else conv_bn(cin, cout, 1, s, act=False)
         self.relu = nn.ReLU(inplace=True)
@@ -166,6 +168,44 @@ CONFIGS["bronce_etapa_media_28"] = {
         ("ir", 48, 3, 1, 2),
     ],
 }
+
+
+CONFIGS["plata_separable_56"] = {
+    "stem": (8, 1),
+    "stages": [
+        ("basic", 8, 1, 1, 1),
+        ("ir", 8, 2, 1, 1),
+        ("basic", 20, 1, 2, 1),
+        ("ir", 20, 2, 1, 1),
+        ("basic", 56, 1, 2, 1),
+        ("ir", 56, 2, 1, 2),
+    ],
+}
+
+
+CONFIGS["plata_reduccion_temprana"] = {
+    "stem": (8, 2),
+    "stages": [
+        ("basic", 8, 3, 1, 1),
+        ("basic", 16, 3, 1, 1),
+        ("basic", 52, 1, 2, 1),
+        ("ir", 52, 2, 1, 2),
+    ],
+}
+
+
+# Las dos variantes prueban cuánto aporta mantener la resolución de 8 × 8.
+for nombre, stride in (("oro_8x8", 1), ("oro_4x4", 2)):
+    CONFIGS[nombre] = {
+        "stem": (16, 2),
+        "stages": [
+            ("dws", 24, 1, 1, 1),
+            ("basic", 32, 1, 2, 1, 16),
+            ("ir", 32, 2, 1, 2),
+            ("dws", 48, 1, stride, 1),
+            ("ir", 48, 2, 1, 1),
+        ],
+    }
 
 
 def construir(nombre_o_cfg, num_clases: int = 100) -> Red:

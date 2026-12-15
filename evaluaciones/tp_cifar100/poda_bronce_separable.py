@@ -25,25 +25,33 @@ ANCHOS = (208, 192)
 
 
 @torch.no_grad()
-def podar_canales_internos(modelo, cfg, ancho):
+def podar_canales_internos(modelo, cfg, ancho, *, etapa=-1):
     """Conserva los canales con mayor norma L1 en la proyección de cada bloque."""
-    tipo, canales, bloques, stride, _ = cfg["stages"][-1][:5]
+    etapas = list(cfg["stages"])
+    indice = len(etapas) + etapa if etapa < 0 else etapa
+    if not 0 <= indice < len(etapas):
+        raise ValueError("la etapa de poda no existe")
+    tipo, canales, bloques, stride, _ = etapas[indice][:5]
     if tipo != "ir" or bloques != 2 or stride != 1:
-        raise ValueError("se esperan dos bloques residuales invertidos al final")
-    origen = modelo.features[-bloques:]
+        raise ValueError("se esperan dos bloques residuales invertidos sin reducción")
+    inicio = 1 + sum(config[2] for config in etapas[:indice])
+    fin = inicio + bloques
+    origen = modelo.features[inicio:fin]
     if any(len(bloque.f) != 3 or not 0 < ancho <= bloque.f[0][0].out_channels for bloque in origen):
         raise ValueError("el ancho interno debe ser positivo y caber en la expansión original")
 
-    etapa = (*cfg["stages"][-1][:5], ancho)
-    cfg_podado = {**cfg, "stages": [*cfg["stages"][:-1], etapa]}
+    etapas[indice] = (*etapas[indice][:5], ancho)
+    cfg_podado = {**cfg, "stages": etapas}
     podado = construir(cfg_podado)
-    podado.features[:-bloques].load_state_dict(modelo.features[:-bloques].state_dict())
+    podado.features[:inicio].load_state_dict(modelo.features[:inicio].state_dict())
+    podado.features[fin:].load_state_dict(modelo.features[fin:].state_dict())
     podado.fc.load_state_dict(modelo.fc.state_dict())
     externos = torch.arange(canales)
     grupo_depthwise = torch.arange(1)
-    for viejo, nuevo in zip(origen, podado.features[-bloques:]):
+    for viejo, nuevo in zip(origen, podado.features[inicio:fin]):
         internos = indices_l1(viejo.f[2][0].weight.transpose(0, 1), ancho)
-        copiar_conv_bn(viejo.f[0], nuevo.f[0], externos, internos)
+        entradas = torch.arange(viejo.f[0][0].in_channels)
+        copiar_conv_bn(viejo.f[0], nuevo.f[0], entradas, internos)
         copiar_conv_bn(viejo.f[1], nuevo.f[1], grupo_depthwise, internos)
         copiar_conv_bn(viejo.f[2], nuevo.f[2], internos, externos)
     return podado, cfg_podado
