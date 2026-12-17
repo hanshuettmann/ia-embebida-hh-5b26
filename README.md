@@ -64,6 +64,60 @@ Archivos del TP agregados o actualizados
 | [`entregas/oro.onnx`](evaluaciones/tp_cifar100/entregas/oro.onnx) | Modelo final de Oro, con reducción espacial desde la primera convolución y poda de canales internos. |
 | [`presentacion.html`](evaluaciones/tp_cifar100/presentacion.html) | Presentación final del TP. Resume los experimentos y los resultados de la evaluación oficial. |
 
+### Cómo reproducir los ONNX de entrega
+
+Desde la raíz del repositorio, prepará el entorno del TP.
+
+```bash
+cd evaluaciones/tp_cifar100
+uv sync
+```
+
+Ejecutá los comandos del nivel que quieras reproducir desde esa carpeta. Usá
+directorios nuevos dentro de `salidas/`. El entrenamiento genera los checkpoints
+que usan los pasos siguientes. La selección de modelos se hace en validación.
+
+#### Bronce
+
+Se entrena desde cero la arquitectura con convoluciones separables durante 60
+épocas. Se promedian los pesos de las épocas 55 y 60 y se recalibran las
+estadísticas de BatchNorm con imágenes de entrenamiento antes de exportar.
+
+```bash
+uv run python comparar_bronce.py --modelo bronce_separable_56 --epocas 60 --seed 0 --hilos 8 --salidas salidas/repro_bronce_train
+uv run python promediar_checkpoints.py --origen salidas/repro_bronce_train --salidas salidas/repro_bronce
+```
+
+El ONNX se guarda en `salidas/repro_bronce/bronce.onnx`.
+
+#### Plata
+
+La arquitectura reemplaza más bloques convencionales por bloques separables
+para reducir las operaciones. Se entrena durante 60 épocas y se ajusta durante
+12 épocas más con etiquetas. El modelo entregado corresponde a la cuarta época
+del ajuste.
+
+```bash
+uv run python comparar_bronce.py --modelo plata_separable_56 --epocas 60 --seed 0 --hilos 8 --salidas salidas/repro_plata_train
+uv run python continuar_plata.py --origen salidas/repro_plata_train/plata_separable_56_ep060.pth --salidas salidas/repro_plata --seed 0 --hilos 8
+```
+
+El ONNX correspondiente a `entregas/plata.onnx` se guarda en
+`salidas/repro_plata/extra_04.onnx`.
+
+#### Oro
+
+El script entrena dos variantes compactas, aplica poda estructurada y hace el
+ajuste fino. En la corrida de entrega, el finalista salió de la variante de
+8 × 8, con poda de 64 a 56 canales internos y una continuación con etiquetas.
+
+```bash
+uv run python experimento_oro.py --salidas salidas/repro_oro --hilos 8
+```
+
+El script exporta el finalista seleccionado en validación a
+`salidas/repro_oro/candidato_oro.onnx`.
+
 ## Presentación
 
 Desde la raíz del repositorio, en PowerShell o con Python 3 en el `PATH`:
