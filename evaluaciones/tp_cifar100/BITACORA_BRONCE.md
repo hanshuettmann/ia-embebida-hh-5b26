@@ -543,7 +543,7 @@ uv run python comparar_bronce.py --modelo plata_separable_56 --epocas 60 --seed 
 
 ### Entrenamiento desde cero de la variante separable
 
-Se entrenó durante 60 épocas sin destilación, con SGD, OneCycleLR, semilla 0 y ocho hilos. Se cuantizaron las tres mejores épocas por precisión float en las 5.000 imágenes de validación. También se promediaron los pesos de las épocas 55 y 60 y se recalibró BatchNorm con la receta de la sección 16, que usa 8.192 imágenes aumentadas del entrenamiento y semilla 0. Para repetir el promedio, se usa el mismo bloque de reproducción con la carpeta `salidas/plata_separable_60_s0` y el prefijo de checkpoint `plata_separable_56`.
+Se entrenó durante 60 épocas sin destilación, con SGD, OneCycleLR, semilla 0 y ocho hilos. Se cuantizaron las tres mejores épocas por precisión float en las 5.000 imágenes de validación. También se promediaron los pesos de las épocas 55 y 60 y se recalibró BatchNorm con la receta de la sección 16, que usa 8.192 imágenes aumentadas del entrenamiento y semilla 0. Para repetir el promedio, ejecutar `promediar_checkpoints.py --modelo plata_separable_56 --origen salidas/plata_separable_60_s0 --salidas salidas/repeticion_plata_promedio`.
 
 Se fijaron 60 épocas para comparar arquitecturas con la misma receta. En Bronce, el ciclo de 120 épocas desde cero había dado 64,84 % int8 en validación frente a 65,02 % en el de 60 épocas. Para la separable de Plata se midió además una continuación corta desde la época 60, detallada más abajo.
 
@@ -737,77 +737,16 @@ $env:PYTHONHASHSEED = '0'
 .\.venv\Scripts\python.exe -B experimento_bronce.py --reanudar salidas/repeticion_poda_60/continuacion.pth --podar-anchos 16 32 56 --epocas-extra 5 --lr-reanudar 0.003 --salidas salidas/repeticion_poda_56
 ```
 
-### Reproducción del promedio de checkpoints
+### Reproducción del ONNX de Bronce
 
-Desde la carpeta del TP, ejecutar este bloque con los checkpoints de la separable de las secciones 11 y 13. El directorio de salida debe ser nuevo.
+Desde la carpeta del TP, entrenar la separable durante 60 épocas y luego promediar los checkpoints de las épocas 55 y 60. Usar directorios de salida nuevos. El segundo comando recalibra BatchNorm con 8.192 imágenes de entrenamiento aumentadas, exporta `bronce.onnx` y registra las métricas de validación en `resultados.json`.
 
 ```powershell
-$env:PYTHONHASHSEED = '0'
-@'
-from pathlib import Path
-import json
-
-import torch
-
-from datos import augment, cargar_splits, normalizar
-from entrenar import evaluar as evaluar_float
-from evaluar import N_CALIB
-from experimento_bronce import (
-    cumple_recursos, guardar_candidato, recalibrar_batchnorm, validar_int8,
-)
-from modelos import construir
-
-torch.set_num_threads(8)
-torch.manual_seed(0)
-raiz = Path("salidas")
-salidas = raiz / "repeticion_promedio_55_60"
-salidas.mkdir()
-origenes = {
-    "separable_ce_promedio_55_60": raiz / "bronce_desde_cero_60_s0",
-    "separable_kd_promedio_55_60": raiz / "bronce_separable_kd_t2_a05_60_s0",
-}
-
-datos = cargar_splits()
-xtr, _ = datos["train"]
-xva, yva = datos["val"]
-generador = torch.Generator().manual_seed(0)
-indices = torch.randperm(len(xtr), generator=generador)[:8192]
-train_bn = torch.cat([augment(lote) for lote in normalizar(xtr[indices]).split(128)])
-xva = normalizar(xva)
-del datos, xtr
-
-registro = {"semilla": 0, "epocas_promediadas": [55, 60], "imagenes_batchnorm": len(train_bn),
-            "candidatos": []}
-for nombre, origen in origenes.items():
-    rutas = [origen / f"bronce_separable_56_ep{epoca:03d}.pth" for epoca in (55, 60)]
-    ck55, ck60 = [torch.load(ruta, map_location="cpu", weights_only=True) for ruta in rutas]
-    cfg = ck60["cfg"]
-    if cfg != ck55["cfg"]:
-        raise ValueError("Las arquitecturas deben coincidir")
-    promedio = {
-        clave: (ck55["state_dict"][clave] + peso) * 0.5 if peso.is_floating_point() else peso
-        for clave, peso in ck60["state_dict"].items()
-    }
-    modelo = construir(cfg)
-    modelo.load_state_dict(promedio)
-    modelo.to(memory_format=torch.channels_last)
-    antes_bn = evaluar_float(modelo, xva[N_CALIB:], yva[N_CALIB:], bs=128)
-    recalibrar_batchnorm(modelo, train_bn)
-    despues_bn = evaluar_float(modelo, xva[N_CALIB:], yva[N_CALIB:], bs=128)
-    candidato = guardar_candidato(
-        salidas, nombre, modelo, cfg,
-        {"val_float_antes_batchnorm": antes_bn, "val_float": despues_bn,
-         "checkpoints_origen": [str(ruta) for ruta in rutas]},
-    )
-    validar_int8(salidas, candidato, xva, yva)
-    candidato["cumple_recursos"] = cumple_recursos(candidato)
-    registro["candidatos"].append(candidato)
-
-(salidas / "resultados.json").write_text(
-    json.dumps(registro, indent=2, ensure_ascii=False), encoding="utf-8"
-)
-'@ | .\.venv\Scripts\python.exe -B -
+uv run python comparar_bronce.py --modelo bronce_separable_56 --epocas 60 --seed 0 --hilos 8 --salidas salidas/repeticion_bronce_separable
+uv run python promediar_checkpoints.py --origen salidas/repeticion_bronce_separable --salidas salidas/repeticion_bronce_promedio
 ```
+
+Si ya están los checkpoints, ejecutar el segundo comando con `--origen` apuntando a su carpeta. El mismo script permite repetir por separado el promedio de la corrida con destilación de la sección 13 usando su carpeta como origen y otra salida.
 
 ### Reconstrucción del checkpoint con bloques adicionales
 
